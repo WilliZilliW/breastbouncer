@@ -21,13 +21,38 @@ kotinäytölle (PWA). Asennettuna se toimii myös ilman verkkoyhteyttä, kun tun
 
 ## Malli
 
-Kumpikin rinta on epälineaarinen 2D-jousi-vaimennin (`src/physics.js`). Massa lasketaan tilavuudesta
-(EU-koko ja sisarkokoperiaate, lisäksi mahdollinen implantti). Liivien tuki kasvattaa jäykkyyttä ja vaimennusta
-ja rajoittaa liikealaa. Parametrit on viritetty karkeasti vastaamaan juoksututkimusten suuruusluokkia.
-Tulokset ovat suuntaa antavia, eikä malli ole lääkinnällinen laite.
+Kumpikin rinta on epälineaarinen jousi-vaimennin kolmessa suunnassa: pysty, sivu ja eteen-taakse (`src/physics.js`).
+Massa lasketaan tilavuudesta (EU-koko ja sisarkokoperiaate, lisäksi mahdollinen implantti), mikä vastaa noin 115 g kuppikokoa kohden.
+Liivien tuki kasvattaa jäykkyyttä ja vaimennusta ja rajoittaa liikealaa. Oletuksena simuloidaan liikettä ilman liivejä.
+
+Parametrit on sovitettu julkaistuihin mittauksiin ohjelmalla `tools/calibrate.mjs` (`node tools/calibrate.mjs`):
+
+| Tavoite (D-kuppi, ilman liivejä, cm huipusta huippuun) | Pysty | Sivu | Eteen-taakse |
+|---|---|---|---|
+| Kävely (kokonaisliike noin 4,2 cm) | 2,0 | 1,2 | 1,0 |
+| Juoksu (kokonaisliike noin 15 cm, pystysuuntaista noin 50 %) | 7,5 | 4,5 | 3,5 |
+| Hyppely (pystyliike moninkertainen sivuliikkeeseen verrattuna) | 10 | 2,0 | 3,5 |
+
+Lisäksi kupin koon vaikutus (A→F juostessa noin +70 %, kävellessä noin +30 %) ja tukitasot juoksussa
+(kevyt noin −20 %, arkiliivit noin −35 %, urheiluliivit noin −63 %, kun 98 liivin vertailussa vaihteluväli oli 36–74 %).
+
+Sovituksen tulos D-kupilla juoksussa ilman liivejä: pysty 7,7, sivu 4,5 ja eteen-taakse 3,6 cm.
+Tiedossa olevat rajoitukset:
+- Kupin koon vaikutus jää mallissa pienemmäksi kuin tutkimusten ennuste (A→F noin +40 %).
+- Kudoksen sisäistä hölskyntää ei mallinneta.
+- Implanttimalli on karkea (pelkkä lisämassa).
+- Luokitusrajat (3 ja 6 cm) ovat sovelluksen omia, eivät tutkimuksista.
+
+Lähteet:
+[Scurr ym. 2009](https://pubmed.ncbi.nlm.nih.gov/20095453/),
+[Scurr ym. 2010](https://www.tandfonline.com/doi/full/10.1080/02640414.2010.497542),
+[Scurr ym. 2011](https://www.tandfonline.com/doi/abs/10.1080/02640414.2010.521944),
+[urheiluliivien vertailu](https://pubmed.ncbi.nlm.nih.gov/32981459/),
+[Chen ym. 2025](https://journals.sagepub.com/doi/10.1177/15589250251352192),
+[rinnan massa ja kuppikoko](https://pure.port.ac.uk/ws/portalfiles/portal/4554447/Do_women_with_smaller_breasts_perform_better_in_long_distance_running.pdf).
 
 Renderöinti (`src/render.js`) tehdään WebGL:llä. Rinnan alue siirtyy pehmeällä painofunktiolla.
-Yläosa on kiinni rintakehässä, joten se liikkuu vähemmän kuin alaosa.
+Eteen-taakse-liike näkyy kuvassa perspektiivin aiheuttamana koon muutoksena, ja kuvan päällä on liikerata edestä ja sivulta katsottuna.
 
 ## Ajaminen
 
@@ -54,4 +79,5 @@ Asennus: iPhonessa Safari → Jaa → *Lisää Koti-valikkoon*. Androidissa Chro
 | `src/detect.js` | Automaattinen tunnistus |
 | `src/render.js` | WebGL-vääristys |
 | `src/demo.js` | Esimerkkikuva |
+| `tools/calibrate.mjs` | Mallin parametrien sovitus tutkimustuloksiin |
 | `manifest.webmanifest`, `sw.js`, `icons/` | Asennettavuus ja offline-käyttö |

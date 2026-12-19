@@ -112,3 +112,10 @@ tr.current td { background: rgba(177,140,255,.13); }
 .sheet ul { padding-left: 18px; margin: 0; }
 .sheet li { margin-bottom: 7px; }
 .stage.sheet-open .hud.bottom { display: none; }
+
+.trace {
+  position: absolute; z-index: 2; right: 8px; top: 64px; width: 150px; height: 82px;
+  background: rgba(21,20,26,.72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  border-radius: 12px; pointer-events: none;
+}
+.sheet a { color: var(--accent2); }

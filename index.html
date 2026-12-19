@@ -21,10 +21,11 @@
       <canvas id="overlay"></canvas>
 
       <div class="hud top">
-        <div class="chip"><span class="k">Liike</span><span id="liveCm" class="v">0.0 cm</span></div>
-        <div class="chip"><span class="k">Huippu 3 s</span><span id="peakCm" class="v">0.0 cm</span></div>
-        <div class="chip"><span class="k">Taajuus</span><span id="freq" class="v">–</span></div>
+        <div class="chip"><span class="k">Pysty</span><span id="vCm" class="v">0.0 cm</span></div>
+        <div class="chip"><span class="k">Sivu</span><span id="mlCm" class="v">0.0 cm</span></div>
+        <div class="chip"><span class="k">Eteen-taakse</span><span id="apCm" class="v">0.0 cm</span></div>
       </div>
+      <canvas id="trace" class="trace" aria-label="Liikerata edestä ja sivulta"></canvas>
       <div id="status" class="status" hidden></div>
 
       <div class="hud bottom">
@@ -99,7 +100,8 @@
           <button data-act="jump">Hyppely</button>
         </div>
         <h3>Liivien tuki</h3>
-        <table id="supportTable"><thead><tr><th>Tuki</th><th>Pysty</th><th>Sivu</th><th></th></tr></thead><tbody></tbody></table>
+        <table id="supportTable"><thead><tr><th>Tuki</th><th>Pysty</th><th>Sivu</th><th>E–T</th><th></th></tr></thead><tbody></tbody></table>
+        <p class="small">Huipusta huippuun (cm), rinnan liike vartaloon nähden.</p>
         <p id="supportRec" class="rec"></p>
         <h3>Implantin koko</h3>
         <table id="implantTable"><thead><tr><th>Lisäys</th><th>Tilavuus</th><th>Valittu tuki</th><th>Ilman</th></tr></thead><tbody></tbody></table>
@@ -112,8 +114,17 @@
           <li><b>Käyttö:</b> ota kuva, tarkista rintojen paikka ja paina <i>Ravista puhelinta</i>. Pidä puhelinta pystyssä ja liikuta sitä ylös ja alas. Voit myös vetää kuvaa sormella ja päästää irti.</li>
           <li><b>Yksityisyys:</b> kuva käsitellään vain tässä puhelimessa. Tunnistusmalli ladataan kerran verkosta ja ajetaan laitteella.</li>
           <li><b>Tunnistus</b> paikantaa olkapäät ja lantion, arvioi niistä rintojen paikan ja mittakaavan ja tarkentaa rinnan alareunan varjosta. Kuppikoko on vain karkea arvio.</li>
-          <li><b>Malli</b> on yksinkertaistettu jousi-vaimennin, jonka suuruusluokat on viritetty juoksututkimusten mukaan. Tulokset ovat suuntaa antavia eivätkä korvaa ammattilaisen sovitusta tai lääkärin arviota.</li>
-          <li>Pystyliike alle 2 cm on vähäinen, 2–4 cm kohtalainen ja yli 4 cm suuri.</li>
+          <li><b>Malli</b> on kolmiulotteinen jousi-vaimennin (pysty, sivu, eteen-taakse). Sen parametrit on sovitettu julkaistuihin mittauksiin: D-kupilla ilman liivejä juoksussa noin 7,5 / 4,5 / 3,5 cm ja kävelyssä noin 2 / 1,2 / 1 cm, ja urheiluliivit vähentävät liikettä noin 60–65 %. Tulokset ovat suuntaa antavia eivätkä korvaa ammattilaisen sovitusta tai lääkärin arviota.</li>
+          <li><b>Tiedossa olevat rajoitukset:</b> kupin koon vaikutus jää mallissa hieman pienemmäksi kuin tutkimusten ennuste (A→F noin +40 %, ennuste noin +70 %). Kudoksen sisäistä hölskyntää ei mallinneta, ja implanttimalli on karkea (pelkkä lisämassa).</li>
+          <li>Pystyliikkeen luokittelu (alle 3 cm vähäinen, 3–6 cm kohtalainen, yli 6 cm suuri) ja suositusraja 3 cm ovat sovelluksen omia, eivät tutkimuksista.</li>
+          <li><b>Lähteet:</b>
+            <a href="https://pubmed.ncbi.nlm.nih.gov/20095453/" target="_blank" rel="noopener">Scurr ym. 2009</a>,
+            <a href="https://www.tandfonline.com/doi/abs/10.1080/02640414.2010.521944" target="_blank" rel="noopener">Scurr ym. 2011</a>,
+            <a href="https://www.tandfonline.com/doi/full/10.1080/02640414.2010.497542" target="_blank" rel="noopener">Scurr ym. 2010</a>,
+            <a href="https://pubmed.ncbi.nlm.nih.gov/32981459/" target="_blank" rel="noopener">urheiluliivien vertailu (36–74 %)</a>,
+            <a href="https://journals.sagepub.com/doi/10.1177/15589250251352192" target="_blank" rel="noopener">Chen ym. 2025</a>,
+            <a href="https://pure.port.ac.uk/ws/portalfiles/portal/4554447/Do_women_with_smaller_breasts_perform_better_in_long_distance_running.pdf" target="_blank" rel="noopener">rinnan massa / kuppikoko</a>.
+          </li>
           <li id="installTip"><b>Asenna:</b> iPhonessa Safari → Jaa → <i>Lisää Koti-valikkoon</i>. Androidissa Chrome → ⋮ → <i>Asenna sovellus</i>.</li>
         </ul>
       </section>

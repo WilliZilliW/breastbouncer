@@ -1,29 +1,47 @@
-// Yksinkertaistettu rinnan liikemalli: epälineaarinen jousi-vaimennin (2D)
+// Rinnan liikemalli: epälineaarinen jousi-vaimennin kolmessa suunnassa
 // kehon koordinaatistossa. Yksiköt: metrit, sekunnit, kilogrammat.
 //
-// x'' = -(k/m)·(1 + (|x|/xs)²)·x - (c/m)·x' - a_body
+//   x_a'' = -(k_a/m)·(1 + r²)·x_a - (c_a/m)·x_a' - a_body,a
+//   r² = (x_a / xs)²                (kudoksen ja liivin jäykistyminen venyessä)
 //
-// HUOM: arvot on viritetty karkeasti vastaamaan julkaistujen juoksututkimusten
-// suuruusluokkia (tukemattomana muutama senttimetri, urheiluliivit -50…-75 %).
-// Malli ei ole lääketieteellinen mittalaite.
+// Akselit: x = sivu (oikealle +), y = pysty (ylös +), z = eteen-taakse (eteen +).
+//
+// Parametrit on sovitettu (tools/calibrate.mjs) julkaistuihin mittauksiin:
+//  - Scurr ym. 2009, J Appl Biomech 25(4): D-kuppi, juoksu, ~56 % liikkeestä pystysuuntaista
+//  - Scurr ym. 2011, J Sports Sci 29(1): ilman liivejä kävely ~4,2 cm, juoksu ~15,2 cm kokonaisliike
+//  - Kupin vaikutus: A→F (100→700 g) pystyliike juostessa noin +70 %, kävellessä noin +30 %
+//  - Urheiluliivit vähentävät liikettä 36–74 % (98 liivin vertailu)
+//  - Chen ym. 2025: hyppynarussa pystyliike moninkertainen sivuliikkeeseen verrattuna
+//  - Rinnan massa noin 115 g kuppikokoa kohden (Turner & Dujon 2005)
+// Malli on suuntaa antava, ei lääkinnällinen mittalaite.
 
 export const CUPS = ['AA', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 
-export const SUPPORTS = {
-  none:   { label: 'Ei liivejä',            stiff: 1.0,  zeta: 0.12, xs: 0.022 },
-  light:  { label: 'Kevyt (topliivi/bralette)', stiff: 2.8,  zeta: 0.22, xs: 0.022 },
-  medium: { label: 'Keskitaso (kaarituki)', stiff: 4.5,  zeta: 0.32, xs: 0.016 },
-  high:   { label: 'Urheiluliivit, korkea tuki', stiff: 10.0, zeta: 0.50, xs: 0.010 },
+// Sovitetut vakiot (tools/calibrate.mjs kirjoittaa nämä arvot)
+export const CAL = {
+  k0: 99.3,                  // N/m, 300 ml rinta, keskikiinteä, ei liivejä
+  kExp: 0.694,               // jäykkyyden kasvu tilavuuden mukana
+  axisK: [0.759, 1, 1.02],   // sivu, pysty, eteen-taakse
+  xs: 0.038,                 // m, jäykistymisen mittakaava ilman liivejä
 };
 
+export const SUPPORTS = {
+  none:   { label: 'Ei liivejä',                 stiff: [1, 1, 1],             zeta: 0.138, xsF: 1.0 },
+  light:  { label: 'Kevyt (topliivi/bralette)',  stiff: [1.234, 1.235, 1.053], zeta: 0.18,  xsF: 0.9 },
+  medium: { label: 'Arkiliivit (kaarituki)',     stiff: [1.473, 1.614, 1.053], zeta: 0.25,  xsF: 0.8 },
+  high:   { label: 'Urheiluliivit, korkea tuki', stiff: [2.409, 3.09, 1.053],  zeta: 0.40,  xsF: 0.6 },
+};
+
+// Kehon (rintakehän) kiihtyvyys, m/s². f = askeltaajuus.
+// a = [sivu, pysty, eteen-taakse] amplitudit.
 export const ACTIVITIES = {
-  walk: { label: 'Kävely',      f: 1.9, av: 2.5,  ah: 0.8 },
-  run:  { label: 'Juoksu',      f: 2.7, av: 10.0, ah: 2.5 },
-  jump: { label: 'Hyppely',     f: 2.2, av: 16.0, ah: 1.5 },
+  walk: { label: 'Kävely',  f: 1.9,  a: [1.235, 1.871, 0.948] },
+  run:  { label: 'Juoksu',  f: 2.75, a: [4.768, 10.0, 2.0] },
+  jump: { label: 'Hyppely', f: 2.2,  a: [2.0, 12.166, 3.294] },
 };
 
 // Arvio yhden rinnan tilavuudesta (ml) EU-koosta. Sisarkokoperiaate:
-// alanauha +5 cm ≈ kuppi -1.
+// alanauha +5 cm ≈ kuppi -1. Vastaa n. 115 g/kuppikoko kapeilla alanauhoilla.
 export function breastVolumeMl(bandCm, cupIndex) {
   const s = cupIndex + (bandCm - 75) / 5;
   return Math.max(60, 150 * Math.pow(1.3, s));
@@ -34,78 +52,70 @@ export function makeParams({ bandCm, cupIndex, implantCc = 0, firmness = 0.5, su
   const volumeMl = naturalMl + implantCc;
   const mass = volumeMl * 0.95 / 1000; // kg
   const sup = SUPPORTS[support] || SUPPORTS.none;
-  // Kudoksen jäykkyys kasvaa hieman tilavuuden mukana (ei lineaarisesti),
-  // mutta massa kasvaa nopeammin → isommat rinnat heiluvat enemmän.
-  const firmF = 0.6 + firmness * 1.0;           // 0.6 … 1.6
-  const kBase = 85 * Math.pow(naturalMl / 300, 0.45) * firmF; // N/m
-  // Implantti lisää massaa, ja venyttää kudosta → ei juuri lisää kantavuutta.
-  const k = kBase * sup.stiff;
-  const omega = Math.sqrt(k / mass);
-  const c = 2 * sup.zeta * Math.sqrt(k * mass);
-  return { naturalMl, volumeMl, mass, k, c, omega, freqHz: omega / (2 * Math.PI), xs: sup.xs, zeta: sup.zeta };
-}
-
-export function createState() {
-  return { x: 0, y: 0, vx: 0, vy: 0 };
-}
-
-// ax, ay = kehon kiihtyvyys (m/s²), x oikealle, y ylös
-export function step(s, p, ax, ay, dt) {
-  const r2 = (s.x * s.x + s.y * s.y) / (p.xs * p.xs);
-  const kEff = p.k * (1 + r2) / p.mass;
-  const cM = p.c / p.mass;
-  // semi-implicit Euler
-  s.vx += (-kEff * s.x - cM * s.vx - ax) * dt;
-  s.vy += (-kEff * s.y - cM * s.vy - ay) * dt;
-  s.x += s.vx * dt;
-  s.y += s.vy * dt;
-  // turvaraja numeeriselle stabiiliudelle
-  const lim = 0.2;
-  if (Math.abs(s.x) > lim) { s.x = Math.sign(s.x) * lim; s.vx = 0; }
-  if (Math.abs(s.y) > lim) { s.y = Math.sign(s.y) * lim; s.vy = 0; }
-}
-
-export function activityAccel(act, t) {
-  const w = 2 * Math.PI * act.f;
-  // Askeleen iskumainen profiili: perustaajuus + harmoninen
-  const ay = act.av * (Math.sin(w * t) + 0.45 * Math.sin(2 * w * t + 0.6));
-  const ax = act.ah * Math.sin(0.5 * w * t);
-  return { ax, ay };
-}
-
-// Kehon siirtymä (m) aktiviteetin kiihtyvyydestä – vain visualisointiin
-export function activityOffset(act, t) {
-  const w = 2 * Math.PI * act.f;
-  const oy = -act.av * (Math.sin(w * t) / (w * w) + 0.45 * Math.sin(2 * w * t + 0.6) / (4 * w * w));
-  const ox = -act.ah * Math.sin(0.5 * w * t) / (0.25 * w * w);
-  return { ox, oy };
-}
-
-// Ajaa simulaation ja palauttaa vakiotilan huipusta-huippuun -liikkeen (cm)
-export function simulateActivity(params, act, seconds = 8) {
-  const s = createState();
-  const dt = 1 / 1000;
-  let minY = Infinity, maxY = -Infinity, minX = Infinity, maxX = -Infinity, maxV = 0;
-  const settle = 3;
-  for (let t = 0; t < seconds; t += dt) {
-    const { ax, ay } = activityAccel(act, t);
-    step(s, params, ax, ay, dt);
-    if (t > settle) {
-      minY = Math.min(minY, s.y); maxY = Math.max(maxY, s.y);
-      minX = Math.min(minX, s.x); maxX = Math.max(maxX, s.x);
-      maxV = Math.max(maxV, Math.hypot(s.vx, s.vy));
-    }
-  }
+  const firmF = 0.6 + firmness * 0.8; // 0.6 … 1.4, keskitaso 1.0
+  const kBase = CAL.k0 * Math.pow(naturalMl / 300, CAL.kExp) * firmF;
+  const k = [0, 1, 2].map((a) => kBase * CAL.axisK[a] * sup.stiff[a]);
+  const c = k.map((ka) => 2 * sup.zeta * Math.sqrt(ka * mass));
+  const omega = Math.sqrt(k[1] / mass);
   return {
-    vertCm: (maxY - minY) * 100,
-    horCm: (maxX - minX) * 100,
-    peakSpeed: maxV,
+    naturalMl, volumeMl, mass, k, c,
+    freqHz: omega / (2 * Math.PI),
+    xs: CAL.xs * sup.xsF,
   };
 }
 
-// Liikkeen luokitus pystysuuntaisen huipusta-huippuun -siirtymän mukaan (cm)
+export function createState() {
+  return { p: [0, 0, 0], v: [0, 0, 0] };
+}
+
+// acc = kehon kiihtyvyys [sivu, pysty, eteen-taakse] (m/s²)
+export function step(s, prm, acc, dt) {
+  for (let a = 0; a < 3; a++) {
+    const nl = 1 + (s.p[a] / prm.xs) ** 2;
+    s.v[a] += (-(prm.k[a] * nl * s.p[a] + prm.c[a] * s.v[a]) / prm.mass - acc[a]) * dt; // semi-implicit Euler
+    s.p[a] += s.v[a] * dt;
+    if (Math.abs(s.p[a]) > 0.2) { s.p[a] = Math.sign(s.p[a]) * 0.2; s.v[a] = 0; }
+  }
+}
+
+// Askeleen iskumainen profiili: perustaajuus + harmoninen. Sivuliike
+// tapahtuu askelparin (stride) tahdissa.
+export function activityAccel(act, t) {
+  const w = 2 * Math.PI * act.f;
+  return [
+    act.a[0] * Math.sin(0.5 * w * t),
+    act.a[1] * (Math.sin(w * t) + 0.45 * Math.sin(2 * w * t + 0.6)),
+    act.a[2] * Math.sin(w * t + 1.2),
+  ];
+}
+
+// Kehon siirtymä (m) – vain visualisointiin
+export function activityOffset(act, t) {
+  const w = 2 * Math.PI * act.f;
+  return [
+    -act.a[0] * Math.sin(0.5 * w * t) / (0.25 * w * w),
+    -act.a[1] * (Math.sin(w * t) / (w * w) + 0.45 * Math.sin(2 * w * t + 0.6) / (4 * w * w)),
+    -act.a[2] * Math.sin(w * t + 1.2) / (w * w),
+  ];
+}
+
+// Ajaa simulaation ja palauttaa vakiotilan huipusta-huippuun -liikkeet (cm)
+export function simulateActivity(prm, act, seconds = 7) {
+  const s = createState();
+  const dt = 1 / 1000;
+  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (let t = 0; t < seconds; t += dt) {
+    step(s, prm, activityAccel(act, t), dt);
+    if (t > 3) for (let a = 0; a < 3; a++) { mn[a] = Math.min(mn[a], s.p[a]); mx[a] = Math.max(mx[a], s.p[a]); }
+  }
+  const pp = mx.map((v, a) => (v - mn[a]) * 100);
+  return { horCm: pp[0], vertCm: pp[1], apCm: pp[2], totalCm: pp[0] + pp[1] + pp[2] };
+}
+
+// Pystyliikkeen luokitus (cm). Rajat ovat sovelluksen omia, eivät tutkimuksista.
+export const REC_LIMIT_CM = 3;
 export function rateDisplacement(cm) {
-  if (cm < 2) return { level: 'good', text: 'Vähäinen' };
-  if (cm < 4) return { level: 'mid', text: 'Kohtalainen' };
+  if (cm < REC_LIMIT_CM) return { level: 'good', text: 'Vähäinen' };
+  if (cm < 6) return { level: 'mid', text: 'Kohtalainen' };
   return { level: 'high', text: 'Suuri' };
 }

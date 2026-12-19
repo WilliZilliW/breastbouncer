@@ -1,5 +1,5 @@
 // Service worker: sovellus toimii myös ilman verkkoa, kun se on kerran avattu.
-const VERSION = 'bb-v4';
+const VERSION = 'bb-v5';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'src/app.js', 'src/physics.js', 'src/render.js', 'src/detect.js', 'src/demo.js',

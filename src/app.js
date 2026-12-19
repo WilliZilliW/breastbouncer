@@ -15,7 +15,7 @@ const state = {
   params: null,
   phys: [P.createState(), P.createState()],
   liveActivity: null, actT: 0,
-  motion: { enabled: false, ax: 0, ay: 0, gx: 0, gy: 0, lastT: 0 },
+  motion: { enabled: false, ax: 0, ay: 0, az: 0, gx: 0, gy: 0, gz: 0, lastT: 0 },
   drag: null,               // ravistusraahaus
   body: { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 }, // kehon siirtymä px
   edit: false, editDrag: null,
@@ -43,11 +43,10 @@ const pxPerCm = () => {
 function recomputeParams() {
   state.params = P.makeParams(state);
   const p = state.params;
-  $('freq').textContent = p.freqHz.toFixed(1) + ' Hz';
   $('massInfo').textContent =
     `Arvioitu tilavuus ${Math.round(p.naturalMl)} ml` +
     (state.implantCc ? ` + implantti ${state.implantCc} ml = ${Math.round(p.volumeMl)} ml` : '') +
-    ` / rinta, massa noin ${Math.round(p.mass * 1000)} g.`;
+    ` / rinta, massa noin ${Math.round(p.mass * 1000)} g. Pystysuunnan ominaistaajuus ${p.freqHz.toFixed(1)} Hz.`;
   scheduleAnalysis();
 }
 
@@ -249,14 +248,17 @@ overlay.addEventListener('pointercancel', endPointer);
 // ---------- Liiketunnistin ----------
 function onMotion(e) {
   const m = state.motion;
-  let ax, ay;
+  let ax, ay, az;
   if (e.acceleration && e.acceleration.x !== null) {
-    ax = e.acceleration.x; ay = e.acceleration.y;
+    ax = e.acceleration.x; ay = e.acceleration.y; az = e.acceleration.z || 0;
   } else if (e.accelerationIncludingGravity) {
     const a = e.accelerationIncludingGravity;
-    m.gx = m.gx * 0.92 + a.x * 0.08; m.gy = m.gy * 0.92 + a.y * 0.08; // painovoiman alipäästö
-    ax = a.x - m.gx; ay = a.y - m.gy;
+    // painovoiman alipäästö
+    m.gx = m.gx * 0.92 + a.x * 0.08; m.gy = m.gy * 0.92 + a.y * 0.08; m.gz = m.gz * 0.92 + (a.z || 0) * 0.08;
+    ax = a.x - m.gx; ay = a.y - m.gy; az = (a.z || 0) - m.gz;
   } else return;
+  // Puhelimen z-akseli osoittaa näytöstä katsojaa kohti = kuvan henkilön "eteen".
+  m.az = az;
   // Näytön kierto huomioon
   const ang = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
   const r = (ang * Math.PI) / 180;
@@ -270,7 +272,7 @@ $('motionBtn').addEventListener('click', async () => {
   const btn = $('motionBtn');
   if (state.motion.enabled) {
     window.removeEventListener('devicemotion', onMotion);
-    state.motion.enabled = false; state.motion.ax = state.motion.ay = 0;
+    state.motion.enabled = false; state.motion.ax = state.motion.ay = state.motion.az = 0;
     btn.classList.remove('active'); $('motionLabel').textContent = 'Ravista puhelinta';
     releaseWakeLock();
     return;
@@ -325,13 +327,14 @@ function frame(now) {
   let offX = 0, offY = 0;
 
   for (let k = 0; k < n; k++) {
-    let ax = 0, ay = 0; // fysiikan koordinaatit: x oikealle, y ylös (m/s²)
+    // fysiikan koordinaatit: [sivu (oikealle +), pysty (ylös +), eteen-taakse (eteen +)], m/s²
+    let acc = [0, 0, 0];
     if (state.liveActivity) {
       state.actT += h;
-      const a = P.activityAccel(P.ACTIVITIES[state.liveActivity], state.actT);
-      ax = a.ax; ay = a.ay;
+      acc = P.activityAccel(P.ACTIVITIES[state.liveActivity], state.actT);
     } else if (state.motion.enabled) {
-      ax = state.motion.ax * state.sens; ay = state.motion.ay * state.sens;
+      const m = state.motion;
+      acc = [m.ax * state.sens, m.ay * state.sens, m.az * state.sens];
     }
     // Raahaus: kriittisesti vaimennettu jousi seuraa osoitinta
     const w = 22;
@@ -339,17 +342,18 @@ function frame(now) {
     const bay = w * w * (body.ty - body.y) - 2 * w * body.vy;
     body.vx += bax * h; body.vy += bay * h;
     body.x += body.vx * h; body.y += body.vy * h;
-    ax += (bax / m2px) * state.sens;
-    ay += (-bay / m2px) * state.sens;
-    if (!state.edit) for (const s of state.phys) P.step(s, p, ax, ay, h);
+    acc[0] += (bax / m2px) * state.sens;
+    acc[1] += (-bay / m2px) * state.sens;
+    if (!state.edit) for (const s of state.phys) P.step(s, p, acc, h);
   }
   if (state.liveActivity) {
     const o = P.activityOffset(P.ACTIVITIES[state.liveActivity], state.actT);
-    offX = o.ox * m2px; offY = -o.oy * m2px;
+    offX = o[0] * m2px; offY = -o[1] * m2px;
   }
   offX += body.x; offY += body.y;
 
-  const disp = state.phys.map((s) => ({ x: s.x * m2px, y: -s.y * m2px }));
+  // Eteen-taakse näkyy perspektiivinä: kameran etäisyys ~40 cm (puhelin kädessä)
+  const disp = state.phys.map((s) => ({ x: s.p[0] * m2px, y: -s.p[1] * m2px, z: s.p[2] / 0.4 }));
   renderer.draw(state.breasts, disp, { x: offX, y: offY });
   drawOverlay(disp);
   updateLive(now);
@@ -357,20 +361,58 @@ function frame(now) {
 }
 
 let lastUi = 0;
+const AX_IDS = ['mlCm', 'vCm', 'apCm'];
 function updateLive(now) {
-  const yCm = state.phys[0].y * 100;
-  state.history.push([now, yCm]);
+  const s0 = state.phys[0];
+  state.history.push([now, s0.p[0] * 100, s0.p[1] * 100, s0.p[2] * 100]);
   while (state.history.length && now - state.history[0][0] > 3000) state.history.shift();
   if (now - lastUi < 100) return;
   lastUi = now;
-  let mn = Infinity, mx = -Infinity;
-  for (const [, y] of state.history) { mn = Math.min(mn, y); mx = Math.max(mx, y); }
-  const pp = isFinite(mx) ? mx - mn : 0;
-  $('liveCm').textContent = Math.abs(yCm).toFixed(1) + ' cm';
-  const el = $('peakCm');
-  const r = P.rateDisplacement(pp);
-  el.textContent = pp.toFixed(1) + ' cm';
-  el.style.color = pp < 0.3 ? '' : `var(--${r.level})`;
+  for (let a = 0; a < 3; a++) {
+    let mn = Infinity, mx = -Infinity;
+    for (const h of state.history) { mn = Math.min(mn, h[a + 1]); mx = Math.max(mx, h[a + 1]); }
+    const pp = isFinite(mx) ? mx - mn : 0;
+    const el = $(AX_IDS[a]);
+    el.textContent = pp.toFixed(1) + ' cm';
+    el.style.color = a === 1 && pp >= 0.3 ? `var(--${P.rateDisplacement(pp).level})` : '';
+  }
+  drawTrace();
+}
+
+// Liikerata viimeisen 1,5 s ajalta: edestä (sivu–pysty) ja sivulta (eteen-taakse–pysty).
+// Rinnat piirtävät tyypillisesti kahdeksikon muotoista rataa.
+function drawTrace() {
+  const c = $('trace');
+  const dpr = window.devicePixelRatio || 1;
+  const W = c.clientWidth, H = c.clientHeight;
+  if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const hist = state.history.filter((h) => h[0] > performance.now() - 1500);
+  const half = W / 2, cy = H / 2 + 6;
+  let maxR = 2; // cm, automaattinen mittakaava (vähintään ±2 cm)
+  for (const h of hist) maxR = Math.max(maxR, Math.abs(h[1]), Math.abs(h[2]), Math.abs(h[3]));
+  const sc = (Math.min(half, H) / 2 - 8) / maxR;
+  g.font = '600 10px system-ui'; g.textAlign = 'center';
+  [['Edestä', 1], ['Sivulta', 3]].forEach(([label, ax], i) => {
+    const cx = half * i + half / 2;
+    g.fillStyle = 'rgba(163,159,179,.9)'; g.fillText(label, cx, 11);
+    g.strokeStyle = 'rgba(255,255,255,.15)'; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(cx - half / 2 + 6, cy); g.lineTo(cx + half / 2 - 6, cy);
+    g.moveTo(cx, 16); g.lineTo(cx, H - 4); g.stroke();
+    g.strokeStyle = '#6fd3c4'; g.lineWidth = 2; g.lineJoin = 'round';
+    g.beginPath();
+    hist.forEach((h, j) => {
+      const x = cx + h[ax] * sc, y = cy - h[2] * sc;
+      if (j) g.lineTo(x, y); else g.moveTo(x, y);
+    });
+    g.stroke();
+    const l = hist[hist.length - 1];
+    if (l) { g.fillStyle = '#b18cff'; g.beginPath(); g.arc(cx + l[ax] * sc, cy - l[2] * sc, 3.5, 0, 7); g.fill(); }
+  });
+  g.fillStyle = 'rgba(163,159,179,.8)'; g.textAlign = 'right';
+  g.fillText(`±${maxR.toFixed(0)} cm`, W - 4, H - 4);
 }
 
 // ---------- Analyysi ----------
@@ -386,13 +428,13 @@ function runAnalysis() {
   let rec = null;
   for (const [key, sup] of Object.entries(P.SUPPORTS)) {
     const res = P.simulateActivity(P.makeParams({ ...state, support: key }), act);
-    rows.push(`<tr class="${key === state.support ? 'current' : ''}"><td>${sup.label}</td><td>${res.vertCm.toFixed(1)} cm</td><td>${res.horCm.toFixed(1)} cm</td><td>${pill(res.vertCm)}</td></tr>`);
-    if (!rec && key !== 'none' && res.vertCm < 2) rec = sup.label;
+    rows.push(`<tr class="${key === state.support ? 'current' : ''}"><td>${sup.label}</td><td>${res.vertCm.toFixed(1)}</td><td>${res.horCm.toFixed(1)}</td><td>${res.apCm.toFixed(1)}</td><td>${pill(res.vertCm)}</td></tr>`);
+    if (!rec && key !== 'none' && res.vertCm < P.REC_LIMIT_CM) rec = sup.label;
   }
   $('supportTable').querySelector('tbody').innerHTML = rows.join('');
   $('supportRec').textContent = rec
-    ? `Suositus lajiin ${act.label.toLowerCase()}: ${rec.toLowerCase()} riittää pitämään pystyliikkeen alle 2 cm:n.`
-    : `Lajissa ${act.label.toLowerCase()} liike jää yli 2 cm:n kaikilla tuilla. Valitse korkean tuen urheiluliivit, mieluiten kapselimalli, jossa jokaiselle rinnalle on oma kuppi.`;
+    ? `Suositus lajiin ${act.label.toLowerCase()}: ${rec.toLowerCase()} riittää pitämään pystyliikkeen alle ${P.REC_LIMIT_CM} cm:n.`
+    : `Lajissa ${act.label.toLowerCase()} liike jää yli ${P.REC_LIMIT_CM} cm:n kaikilla tuilla. Valitse korkean tuen urheiluliivit, mieluiten kapselimalli, jossa jokaiselle rinnalle on oma kuppi.`;
 
   // Implantit
   const supLabel = P.SUPPORTS[state.support].label.toLowerCase();
