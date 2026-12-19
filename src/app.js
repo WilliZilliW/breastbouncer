@@ -46,7 +46,7 @@ function recomputeParams() {
   $('massInfo').textContent =
     `Arvioitu tilavuus ${Math.round(p.naturalMl)} ml` +
     (state.implantCc ? ` + implantti ${state.implantCc} ml = ${Math.round(p.volumeMl)} ml` : '') +
-    ` / rinta, massa noin ${Math.round(p.mass * 1000)} g. Pystysuunnan ominaistaajuus ${p.freqHz.toFixed(1)} Hz.`;
+    ` / rinta, massa noin ${Math.round(p.mass * 1000)} g. Pystysuunnan ominaistaajuus ${p.freqHz.toFixed(1)} Hz. Hölskyvyys: ${p.slosh.level.toLowerCase()}.`;
   scheduleAnalysis();
 }
 
@@ -353,7 +353,10 @@ function frame(now) {
   offX += body.x; offY += body.y;
 
   // Eteen-taakse näkyy perspektiivinä: kameran etäisyys ~40 cm (puhelin kädessä)
-  const disp = state.phys.map((s) => ({ x: s.p[0] * m2px, y: -s.p[1] * m2px, z: s.p[2] / 0.4 }));
+  const disp = state.phys.map((s) => ({
+    x: s.p[0] * m2px, y: -s.p[1] * m2px, z: s.p[2] / 0.4,
+    q: [s.q[0] * m2px, -s.q[1] * m2px, s.q[2] / 0.4],
+  }));
   renderer.draw(state.breasts, disp, { x: offX, y: offY });
   drawOverlay(disp);
   updateLive(now);

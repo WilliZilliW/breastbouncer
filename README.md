@@ -39,7 +39,7 @@ Lisäksi kupin koon vaikutus (A→F juostessa noin +70 %, kävellessä noin +30 
 Sovituksen tulos D-kupilla juoksussa ilman liivejä: pysty 7,7, sivu 4,5 ja eteen-taakse 3,6 cm.
 Tiedossa olevat rajoitukset:
 - Kupin koon vaikutus jää mallissa pienemmäksi kuin tutkimusten ennuste (A→F noin +40 %).
-- Kudoksen sisäistä hölskyntää ei mallinneta.
+- Hölskyntä (rinnan alaosan oma, hitaampi värähtely) on mukana, mutta sitä ei ole kalibroitu mittauksiin. Se vaikuttaa vain kuvaan, ei senttimetrilukemiin.
 - Implanttimalli on karkea (pelkkä lisämassa).
 - Luokitusrajat (3 ja 6 cm) ovat sovelluksen omia, eivät tutkimuksista.
 

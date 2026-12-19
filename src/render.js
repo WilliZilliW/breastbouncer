@@ -19,21 +19,23 @@ uniform vec2 u_offset;      // koko kehon siirtymä px
 uniform vec4 u_b[2];        // cx, cy, rx, ry (px)
 uniform vec2 u_d[2];        // rinnan siirtymä px (näytön koordinaatit, y alas)
 uniform float u_z[2];       // eteen-taakse-liikkeen skaalaus (eteen = suurempi)
+uniform vec3 u_q[2];        // hölskyntä alaosassa: siirtymä px (x, y) ja skaalaus (z)
 
-vec2 warp(vec2 p, vec4 b, vec2 d, float z) {
+vec2 warp(vec2 p, vec4 b, vec2 d, float z, vec3 sl) {
   vec2 q = (p - b.xy) / (b.zw * 1.45);
   float r = length(q);
   float w = 1.0 - smoothstep(0.0, 1.0, r);
   // Yläosa on kiinni rintakehässä → liikkuu vähemmän kuin alaosa.
   float t = clamp((p.y - (b.y - b.w * 1.2)) / (b.w * 2.4), 0.0, 1.0);
+  float wl = w * smoothstep(0.3, 0.85, t); // alaosa (hölskyntä)
   w *= mix(0.35, 1.0, t);
-  return p - d * w - (p - b.xy) * z * w;
+  return p - d * w - (p - b.xy) * z * w - sl.xy * wl - (p - b.xy) * sl.z * wl;
 }
 
 void main() {
   vec2 p = v_uv * u_size - u_offset;
-  p = warp(p, u_b[0], u_d[0], u_z[0]);
-  p = warp(p, u_b[1], u_d[1], u_z[1]);
+  p = warp(p, u_b[0], u_d[0], u_z[0], u_q[0]);
+  p = warp(p, u_b[1], u_d[1], u_z[1], u_q[1]);
   vec2 uv = p / u_size;
   if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
     gl_FragColor = vec4(0.09, 0.09, 0.11, 1.0);
@@ -76,7 +78,7 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 
     this.u = {};
-    for (const n of ['u_img', 'u_size', 'u_offset', 'u_b', 'u_d', 'u_z']) this.u[n] = gl.getUniformLocation(prog, n);
+    for (const n of ['u_img', 'u_size', 'u_offset', 'u_b', 'u_d', 'u_z', 'u_q']) this.u[n] = gl.getUniformLocation(prog, n);
     gl.uniform1i(this.u.u_img, 0);
   }
 
@@ -95,16 +97,18 @@ export class Renderer {
     const gl = this.gl;
     gl.uniform2f(this.u.u_size, this.w, this.h);
     gl.uniform2f(this.u.u_offset, offset.x, offset.y);
-    const b = new Float32Array(8), d = new Float32Array(4), z = new Float32Array(2);
+    const b = new Float32Array(8), d = new Float32Array(4), z = new Float32Array(2), q = new Float32Array(6);
     for (let i = 0; i < 2; i++) {
       const br = breasts[i];
       b.set([br.cx, br.cy, Math.max(br.rx, 1), Math.max(br.ry, 1)], i * 4);
       d.set([disp[i].x, disp[i].y], i * 2);
       z[i] = disp[i].z || 0;
+      if (disp[i].q) q.set(disp[i].q, i * 3);
     }
     gl.uniform4fv(this.u.u_b, b);
     gl.uniform2fv(this.u.u_d, d);
     gl.uniform1fv(this.u.u_z, z);
+    gl.uniform3fv(this.u.u_q, q);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 }

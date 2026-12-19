@@ -26,10 +26,11 @@ export const CAL = {
 };
 
 export const SUPPORTS = {
-  none:   { label: 'Ei liivejä',                 stiff: [1, 1, 1],             zeta: 0.138, xsF: 1.0 },
-  light:  { label: 'Kevyt (topliivi/bralette)',  stiff: [1.234, 1.235, 1.053], zeta: 0.18,  xsF: 0.9 },
-  medium: { label: 'Arkiliivit (kaarituki)',     stiff: [1.473, 1.614, 1.053], zeta: 0.25,  xsF: 0.8 },
-  high:   { label: 'Urheiluliivit, korkea tuki', stiff: [2.409, 3.09, 1.053],  zeta: 0.40,  xsF: 0.6 },
+  // slosh = kuinka paljon liivi sallii kudoksen sisäistä hölskyntää (1 = vapaa)
+  none:   { label: 'Ei liivejä',                 stiff: [1, 1, 1],             zeta: 0.138, xsF: 1.0, slosh: 1.0 },
+  light:  { label: 'Kevyt (topliivi/bralette)',  stiff: [1.234, 1.235, 1.053], zeta: 0.18,  xsF: 0.9, slosh: 0.6 },
+  medium: { label: 'Arkiliivit (kaarituki)',     stiff: [1.473, 1.614, 1.053], zeta: 0.25,  xsF: 0.8, slosh: 0.4 },
+  high:   { label: 'Urheiluliivit, korkea tuki', stiff: [2.409, 3.09, 1.053],  zeta: 0.40,  xsF: 0.6, slosh: 0.15 },
 };
 
 // Kehon (rintakehän) kiihtyvyys, m/s². f = askeltaajuus.
@@ -61,18 +62,52 @@ export function makeParams({ bandCm, cupIndex, implantCc = 0, firmness = 0.5, su
     naturalMl, volumeMl, mass, k, c,
     freqHz: omega / (2 * Math.PI),
     xs: CAL.xs * sup.xsF,
+    slosh: makeSlosh(naturalMl, volumeMl, firmness, sup),
+  };
+}
+
+// ---------- Hölskyntä ----------
+// Rinnan alaosan kudos värähtelee rinnan päärungon päällä omana, hitaampana ja
+// heikosti vaimennettuna liikkeenään (alaosa jää jälkeen ja jatkaa liikettä
+// pysähtymisen jälkeen). Kytkentä on yksisuuntainen, joten hölskyntä ei muuta
+// kalibroitua päärungon liikettä. HUOM: tätä osaa ei ole kalibroitu mittauksiin.
+//
+// Hölskyvyys S kasvaa pehmeyden ja koon mukana. Implantti (kiinteä geeli)
+// vähentää hölskyvän kudoksen osuutta, ja liivit vaimentavat sitä.
+export function makeSlosh(naturalMl, volumeMl, firmness, sup) {
+  const soft = 1 - firmness;
+  const size = Math.min(2, Math.max(0.5, Math.sqrt(naturalMl / 300)));
+  const tissueShare = naturalMl / volumeMl;
+  const S = (0.25 + 0.95 * soft) * size * tissueShare * sup.slosh; // ~0 … 2
+  const fs = (1.6 + 2.2 * firmness) / Math.sqrt(size) / Math.sqrt(sup.slosh); // Hz
+  const w = 2 * Math.PI * fs;
+  const zeta = 0.14 + 0.35 * (1 - sup.slosh);
+  return {
+    S,
+    w2: w * w,
+    c: 2 * zeta * w,
+    qs: Math.max(0.0003, 0.0032 * S), // m, liikealan mittakaava
+    level: S < 0.35 ? 'Vähäinen' : S < 0.8 ? 'Kohtalainen' : 'Suuri',
   };
 }
 
 export function createState() {
-  return { p: [0, 0, 0], v: [0, 0, 0] };
+  return { p: [0, 0, 0], v: [0, 0, 0], q: [0, 0, 0], qv: [0, 0, 0] };
 }
 
 // acc = kehon kiihtyvyys [sivu, pysty, eteen-taakse] (m/s²)
 export function step(s, prm, acc, dt) {
   for (let a = 0; a < 3; a++) {
     const nl = 1 + (s.p[a] / prm.xs) ** 2;
-    s.v[a] += (-(prm.k[a] * nl * s.p[a] + prm.c[a] * s.v[a]) / prm.mass - acc[a]) * dt; // semi-implicit Euler
+    const aRel = -(prm.k[a] * nl * s.p[a] + prm.c[a] * s.v[a]) / prm.mass - acc[a];
+    s.v[a] += aRel * dt; // semi-implicit Euler
+    // hölskyntä: alaosan kudosta ajaa päärungon absoluuttinen kiihtyvyys
+    const h = prm.slosh;
+    if (h && s.q) {
+      const qnl = 1 + (s.q[a] / h.qs) ** 2;
+      s.qv[a] += (-h.w2 * qnl * s.q[a] - h.c * s.qv[a] - (acc[a] + aRel)) * dt;
+      s.q[a] += s.qv[a] * dt;
+    }
     s.p[a] += s.v[a] * dt;
     if (Math.abs(s.p[a]) > 0.2) { s.p[a] = Math.sign(s.p[a]) * 0.2; s.v[a] = 0; }
   }
