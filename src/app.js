@@ -224,11 +224,9 @@ overlay.addEventListener('pointermove', (ev) => {
   const p = eventToImg(ev);
   if (state.editDrag) {
     const d = state.editDrag, b = state.breasts[d.i], o = state.breasts[1 - d.i];
-    const symm = $('symm').checked;
-    const midX = (d.orig[0].cx + d.orig[1].cx) / 2;
+    const symm = $('symm').checked; // koskee vain kokoa
     if (d.kind === 'move') {
       b.cx = p.x - d.ox; b.cy = p.y - d.oy;
-      if (symm) { o.cx = 2 * midX - b.cx; o.cy = b.cy; }
     } else if (d.kind === 'rx') {
       b.rx = Math.max(8, Math.abs(p.x - b.cx));
       if (symm) o.rx = b.rx;
