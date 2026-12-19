@@ -2,6 +2,7 @@ import * as P from './physics.js';
 import { Renderer } from './render.js';
 import { detectBreasts } from './detect.js';
 import { makeDemoImage } from './demo.js';
+import { SoftBreast, DEFAULTS as SOFT_DEFAULTS } from './softbody.js';
 
 const $ = (id) => document.getElementById(id);
 const MAX_SIDE = 1280;
@@ -21,6 +22,8 @@ const state = {
   edit: false, editDrag: null,
   history: [],
   anaActivity: 'run',
+  model: 'classic',         // 'classic' = perusmalli, 'soft' = pehmeäkappalemalli
+  soft: null,               // [SoftBreast, SoftBreast]
 };
 
 const glCanvas = $('gl'), overlay = $('overlay'), stage = $('stage');
@@ -48,6 +51,54 @@ function recomputeParams() {
     (state.implantCc ? ` + implantti ${state.implantCc} ml = ${Math.round(p.volumeMl)} ml` : '') +
     ` / rinta, massa noin ${Math.round(p.mass * 1000)} g. Pystysuunnan ominaistaajuus ${p.freqHz.toFixed(1)} Hz. Hölskyvyys: ${p.slosh.level.toLowerCase()}.`;
   scheduleAnalysis();
+  scheduleSoft();
+}
+
+// ---------- Pehmeäkappalemalli ----------
+let softTimer = 0;
+function softParams() {
+  const k = 0.5 + state.firmness; // kiinteys 0.5 → oletusarvot
+  return {
+    volumeMl: state.params.volumeMl,
+    bra: state.support,
+    tissueKPa: SOFT_DEFAULTS.tissueKPa * k,
+    skinNpm: SOFT_DEFAULTS.skinNpm * k,
+  };
+}
+function scheduleSoft() {
+  clearTimeout(softTimer);
+  if (state.model !== 'soft') { state.soft = null; return; }
+  showStatus('Lasketaan pehmeäkappalemallia…');
+  softTimer = setTimeout(() => {
+    const prm = softParams();
+    state.soft = [new SoftBreast(prm), new SoftBreast(prm)];
+    state.history = [];
+    showStatus('', 0);
+  }, 60);
+}
+
+// Muuntaa verkon kuvan kolmioiksi: tekstuurikoordinaatit tasapainoasemasta,
+// paikat nykyisestä muodosta. Pohjan reuna osuu kuvan ellipsin reunaan.
+function softVerts(m2px) {
+  const out = [];
+  state.soft.forEach((sb, bi) => {
+    const ell = state.breasts[bi];
+    const sx = ell.rx / sb.mesh.axes[0], sy = ell.ry / sb.mesh.axes[1];
+    const E = sb.eq, X = sb.x;
+    const tri = sb.mesh.tris.map((t) => ({ t, z: (X[t[0] * 3 + 2] + X[t[1] * 3 + 2] + X[t[2] * 3 + 2]) / 3 }));
+    tri.sort((a, b) => a.z - b.z);
+    for (const { t } of tri) for (const i of t) {
+      const k = i * 3;
+      const u = ell.cx + E[k] * sx, v = ell.cy - E[k + 1] * sy;
+      const persp = (X[k + 2] - E[k + 2]) / 0.4; // kameran etäisyys ~40 cm
+      out.push(
+        u + (X[k] - E[k]) * m2px + (u - ell.cx) * persp,
+        v - (X[k + 1] - E[k + 1]) * m2px + (v - ell.cy) * persp,
+        u, v,
+      );
+    }
+  });
+  return new Float32Array(out);
 }
 
 // ---------- Kuvan lataus ----------
@@ -325,6 +376,7 @@ function frame(now) {
   const h = dt / n;
   const body = state.body;
 
+  const accSum = [0, 0, 0];
   for (let k = 0; k < n; k++) {
     // fysiikan koordinaatit: [sivu (oikealle +), pysty (ylös +), eteen-taakse (eteen +)], m/s²
     let acc = [0, 0, 0];
@@ -343,7 +395,16 @@ function frame(now) {
     body.x += body.vx * h; body.y += body.vy * h;
     acc[0] += (bax / m2px) * state.sens;
     acc[1] += (-bay / m2px) * state.sens;
-    if (!state.edit) for (const s of state.phys) P.step(s, p, acc, h);
+    accSum[0] += acc[0] / n; accSum[1] += acc[1] / n; accSum[2] += acc[2] / n;
+    if (!state.edit && !state.soft) for (const s of state.phys) P.step(s, p, acc, h);
+  }
+  if (state.soft) {
+    if (!state.edit) for (const sb of state.soft) sb.step(accSum, dt, 10);
+    renderer.drawMesh(state.breasts, softVerts(m2px));
+    drawOverlay();
+    updateLive(now);
+    requestAnimationFrame(frame);
+    return;
   }
 
   // Eteen-taakse näkyy perspektiivinä: kameran etäisyys ~40 cm (puhelin kädessä)
@@ -361,8 +422,8 @@ function frame(now) {
 let lastUi = 0;
 const AX_IDS = ['mlCm', 'vCm', 'apCm'];
 function updateLive(now) {
-  const s0 = state.phys[0];
-  state.history.push([now, s0.p[0] * 100, s0.p[1] * 100, s0.p[2] * 100]);
+  const o = state.soft ? state.soft[0].apexOffset() : state.phys[0].p;
+  state.history.push([now, o[0] * 100, o[1] * 100, o[2] * 100]);
   while (state.history.length && now - state.history[0][0] > 3000) state.history.shift();
   if (now - lastUi < 100) return;
   lastUi = now;
@@ -430,6 +491,7 @@ function runAnalysis() {
     if (!rec && key !== 'none' && res.vertCm < P.REC_LIMIT_CM) rec = sup.label;
   }
   $('supportTable').querySelector('tbody').innerHTML = rows.join('');
+  $('anaModelNote').hidden = state.model !== 'soft';
   $('supportRec').textContent = rec
     ? `Suositus lajiin ${act.label.toLowerCase()}: ${rec.toLowerCase()} riittää pitämään pystyliikkeen alle ${P.REC_LIMIT_CM} cm:n.`
     : `Lajissa ${act.label.toLowerCase()} liike jää yli ${P.REC_LIMIT_CM} cm:n kaikilla tuilla. Valitse korkean tuen urheiluliivit, mieluiten kapselimalli, jossa jokaiselle rinnalle on oma kuppi.`;
@@ -476,6 +538,7 @@ function initForm() {
   band.onchange = () => { state.bandCm = +band.value; recomputeParams(); };
   cup.onchange = () => { state.cupIndex = +cup.value; recomputeParams(); };
   sup.onchange = () => { state.support = sup.value; recomputeParams(); };
+  $('model').onchange = (e) => { state.model = e.target.value; state.history = []; scheduleSoft(); runAnalysis(); };
   $('implant').oninput = (e) => { state.implantCc = +e.target.value; $('implantVal').textContent = state.implantCc + ' ml'; recomputeParams(); };
   $('firm').oninput = (e) => { state.firmness = +e.target.value; $('firmVal').textContent = firmText(state.firmness); recomputeParams(); };
   $('sens').oninput = (e) => { state.sens = +e.target.value; $('sensVal').textContent = state.sens.toFixed(1) + '×'; };

@@ -72,6 +72,12 @@
           <label>Kuppikoko
             <select id="cup"></select>
           </label>
+          <label class="wide">Fysiikkamalli
+            <select id="model">
+              <option value="classic">Perusmalli</option>
+              <option value="soft">Pehmeäkappalemalli (kokeellinen)</option>
+            </select>
+          </label>
           <label class="wide">Liivien tuki
             <select id="support"></select>
           </label>
@@ -99,6 +105,7 @@
           <button data-act="run" class="on">Juoksu</button>
           <button data-act="jump">Hyppely</button>
         </div>
+        <p class="note" id="anaModelNote" hidden>Analyysi lasketaan vielä perusmallilla. Pehmeäkappalemalli näkyy kuvassa ja yläreunan lukemissa.</p>
         <h3>Liivien tuki</h3>
         <table id="supportTable"><thead><tr><th>Tuki</th><th>Pysty</th><th>Sivu</th><th>E–T</th><th></th></tr></thead><tbody></tbody></table>
         <p class="small">Huipusta huippuun (cm), rinnan liike vartaloon nähden.</p>
