@@ -1,0 +1,438 @@
+import * as P from './physics.js';
+import { Renderer } from './render.js';
+import { detectBreasts } from './detect.js';
+import { makeDemoImage } from './demo.js';
+
+const $ = (id) => document.getElementById(id);
+const MAX_SIDE = 1280;
+
+const state = {
+  source: null,             // canvas, josta tekstuuri tehdään
+  breasts: [],              // [{cx, cy, rx, ry}] kuvan pikseleinä
+  spacingCm: 19,
+  bandCm: 75, cupIndex: 3, implantCc: 0, firmness: 0.5, support: 'none',
+  sens: 1,
+  params: null,
+  phys: [P.createState(), P.createState()],
+  liveActivity: null, actT: 0,
+  motion: { enabled: false, ax: 0, ay: 0, gx: 0, gy: 0, lastT: 0 },
+  drag: null,               // ravistusraahaus
+  body: { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 }, // kehon siirtymä px
+  edit: false, editDrag: null,
+  history: [],
+  anaActivity: 'run',
+};
+
+const glCanvas = $('gl'), overlay = $('overlay'), stage = $('stage');
+let renderer;
+try { renderer = new Renderer(glCanvas); }
+catch (e) { showStatus('Selaimesi ei tue WebGL:ää: ' + e.message); throw e; }
+
+// ---------- Apufunktiot ----------
+function showStatus(msg, ms) {
+  const el = $('status');
+  el.textContent = msg; el.hidden = !msg;
+  clearTimeout(showStatus.t);
+  if (msg && ms) showStatus.t = setTimeout(() => { el.hidden = true; }, ms);
+}
+const pxPerCm = () => {
+  const [a, b] = state.breasts;
+  return Math.hypot(a.cx - b.cx, a.cy - b.cy) / state.spacingCm || 8;
+};
+
+function recomputeParams() {
+  state.params = P.makeParams(state);
+  const p = state.params;
+  $('freq').textContent = p.freqHz.toFixed(1) + ' Hz';
+  $('massInfo').textContent =
+    `Arvioitu tilavuus ${Math.round(p.naturalMl)} ml` +
+    (state.implantCc ? ` + implantti ${state.implantCc} ml = ${Math.round(p.volumeMl)} ml` : '') +
+    ` / rinta, massa noin ${Math.round(p.mass * 1000)} g.`;
+  scheduleAnalysis();
+}
+
+// ---------- Kuvan lataus ----------
+function setSource(img) {
+  const s = Math.min(1, MAX_SIDE / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  state.source = c;
+  renderer.setImage(c);
+  resizeOverlay();
+  return s;
+}
+
+function loadDemo() {
+  const d = makeDemoImage();
+  setSource(d.canvas);
+  state.breasts = d.breasts.map((b) => ({ ...b }));
+  state.spacingCm = 19; $('spacing').value = 19;
+  $('detectNote').textContent = 'Esimerkkikuva. Lataa oma kuvasi tai säädä kokoa alla.';
+  resetPhys();
+}
+
+function defaultBreasts() {
+  const W = state.source.width, H = state.source.height;
+  const r = Math.min(W, H) * 0.11;
+  return [
+    { cx: W / 2 - r * 1.05, cy: H * 0.45, rx: r, ry: r },
+    { cx: W / 2 + r * 1.05, cy: H * 0.45, rx: r, ry: r },
+  ];
+}
+
+async function runDetection() {
+  if (!state.source) return;
+  try {
+    const res = await detectBreasts(state.source, (m) => showStatus(m));
+    state.breasts = res.breasts;
+    const dist = Math.hypot(res.breasts[0].cx - res.breasts[1].cx, res.breasts[0].cy - res.breasts[1].cy);
+    state.spacingCm = Math.round((dist / res.pxPerCm) * 2) / 2;
+    $('spacing').value = state.spacingCm;
+    state.cupIndex = res.cupGuess; $('cup').value = res.cupGuess;
+    $('detectNote').textContent =
+      `Tunnistettu: kuppikoko noin ${P.CUPS[res.cupGuess]}` +
+      (res.refined ? ', alareuna tarkennettu varjosta' : '') +
+      '. Tarkista koko ja säädä tarvittaessa ellipsejä "Muokkaa"-tilassa.';
+    showStatus('Tunnistus valmis', 1800);
+    recomputeParams();
+  } catch (e) {
+    console.warn(e);
+    $('detectNote').textContent = 'Automaattinen tunnistus ei onnistunut (' + e.message + '). Siirrä ellipsit rintojen kohdalle käsin.';
+    showStatus('Tunnistus epäonnistui. Säädä käsin.', 3000);
+    setEdit(true);
+  }
+  resetPhys();
+}
+
+$('file').addEventListener('change', async (ev) => {
+  const f = ev.target.files && ev.target.files[0];
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  const img = new Image();
+  img.onload = async () => {
+    setSource(img);
+    URL.revokeObjectURL(url);
+    state.breasts = defaultBreasts();
+    await runDetection();
+  };
+  img.onerror = () => showStatus('Kuvaa ei voitu avata', 3000);
+  img.src = url;
+  ev.target.value = '';
+});
+$('detectBtn').addEventListener('click', runDetection);
+$('demoBtn').addEventListener('click', loadDemo);
+
+// ---------- Overlay ja käsisäätö ----------
+function resizeOverlay() {
+  const r = stage.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  overlay.width = Math.round(r.width * dpr);
+  overlay.height = Math.round(r.width * (state.source.height / state.source.width) * dpr);
+}
+window.addEventListener('resize', () => state.source && resizeOverlay());
+
+const imgScale = () => overlay.width / state.source.width; // kuva-px → overlay-px
+
+function drawOverlay(disp) {
+  const g = overlay.getContext('2d');
+  g.clearRect(0, 0, overlay.width, overlay.height);
+  if (!state.edit) return;
+  const s = imgScale(), dpr = window.devicePixelRatio || 1;
+  g.save(); g.scale(s, s);
+  state.breasts.forEach((b) => {
+    g.lineWidth = 2 * dpr / s;
+    g.strokeStyle = 'rgba(111,211,196,0.95)';
+    g.setLineDash([8 * dpr / s, 6 * dpr / s]);
+    g.beginPath(); g.ellipse(b.cx, b.cy, b.rx, b.ry, 0, 0, Math.PI * 2); g.stroke();
+    g.setLineDash([]);
+    for (const h of handles(b)) {
+      g.fillStyle = h.kind === 'move' ? 'rgba(177,140,255,0.95)' : 'rgba(111,211,196,0.95)';
+      g.beginPath(); g.arc(h.x, h.y, 7 * dpr / s, 0, Math.PI * 2); g.fill();
+    }
+  });
+  g.restore();
+}
+
+function handles(b) {
+  return [
+    { kind: 'move', x: b.cx, y: b.cy },
+    { kind: 'rx', x: b.cx + b.rx, y: b.cy },
+    { kind: 'ry', x: b.cx, y: b.cy + b.ry },
+  ];
+}
+
+function eventToImg(ev) {
+  const r = overlay.getBoundingClientRect();
+  return {
+    x: (ev.clientX - r.left) / r.width * state.source.width,
+    y: (ev.clientY - r.top) / r.height * state.source.height,
+  };
+}
+
+function setEdit(on) {
+  state.edit = on;
+  $('editBtn').setAttribute('aria-pressed', on ? 'true' : 'false');
+  $('editBtn').textContent = on ? 'Valmis' : 'Muokkaa rintojen paikkaa';
+  stage.classList.toggle('edit', on);
+  if (on) resetPhys();
+}
+$('editBtn').addEventListener('click', () => setEdit(!state.edit));
+
+overlay.addEventListener('pointerdown', (ev) => {
+  overlay.setPointerCapture(ev.pointerId);
+  const p = eventToImg(ev);
+  if (state.edit) {
+    const tol = 22 / (overlay.getBoundingClientRect().width / state.source.width);
+    let best = null, bd = tol;
+    state.breasts.forEach((b, i) => handles(b).forEach((h) => {
+      const d = Math.hypot(h.x - p.x, h.y - p.y);
+      if (d < bd) { bd = d; best = { i, kind: h.kind }; }
+    }));
+    if (!best) { // klikkaus ellipsin sisällä → siirto
+      state.breasts.forEach((b, i) => {
+        if (((p.x - b.cx) / b.rx) ** 2 + ((p.y - b.cy) / b.ry) ** 2 < 1) best = { i, kind: 'move' };
+      });
+    }
+    if (best) {
+      const b = state.breasts[best.i];
+      state.editDrag = { ...best, start: p, orig: state.breasts.map((x) => ({ ...x })), ox: p.x - b.cx, oy: p.y - b.cy };
+    }
+  } else {
+    state.drag = { start: p, id: ev.pointerId };
+  }
+});
+
+overlay.addEventListener('pointermove', (ev) => {
+  const p = eventToImg(ev);
+  if (state.editDrag) {
+    const d = state.editDrag, b = state.breasts[d.i], o = state.breasts[1 - d.i];
+    const symm = $('symm').checked;
+    const midX = (d.orig[0].cx + d.orig[1].cx) / 2;
+    if (d.kind === 'move') {
+      b.cx = p.x - d.ox; b.cy = p.y - d.oy;
+      if (symm) { o.cx = 2 * midX - b.cx; o.cy = b.cy; }
+    } else if (d.kind === 'rx') {
+      b.rx = Math.max(8, Math.abs(p.x - b.cx));
+      if (symm) o.rx = b.rx;
+    } else {
+      b.ry = Math.max(8, Math.abs(p.y - b.cy));
+      if (symm) o.ry = b.ry;
+    }
+  } else if (state.drag) {
+    state.body.tx = p.x - state.drag.start.x;
+    state.body.ty = p.y - state.drag.start.y;
+  }
+});
+const endPointer = () => {
+  state.editDrag = null;
+  if (state.drag) { state.drag = null; state.body.tx = 0; state.body.ty = 0; }
+};
+overlay.addEventListener('pointerup', endPointer);
+overlay.addEventListener('pointercancel', endPointer);
+
+// ---------- Liiketunnistin ----------
+function onMotion(e) {
+  const m = state.motion;
+  let ax, ay;
+  if (e.acceleration && e.acceleration.x !== null) {
+    ax = e.acceleration.x; ay = e.acceleration.y;
+  } else if (e.accelerationIncludingGravity) {
+    const a = e.accelerationIncludingGravity;
+    m.gx = m.gx * 0.92 + a.x * 0.08; m.gy = m.gy * 0.92 + a.y * 0.08; // painovoiman alipäästö
+    ax = a.x - m.gx; ay = a.y - m.gy;
+  } else return;
+  // Näytön kierto huomioon
+  const ang = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+  const r = (ang * Math.PI) / 180;
+  const c = Math.cos(r), s = Math.sin(r);
+  m.ax = ax * c + ay * s;
+  m.ay = -ax * s + ay * c;
+  m.lastT = performance.now();
+}
+
+$('motionBtn').addEventListener('click', async () => {
+  const btn = $('motionBtn');
+  if (state.motion.enabled) {
+    window.removeEventListener('devicemotion', onMotion);
+    state.motion.enabled = false; state.motion.ax = state.motion.ay = 0;
+    btn.classList.remove('active'); btn.textContent = 'Heiluta puhelinta ravistamalla';
+    return;
+  }
+  if (!('DeviceMotionEvent' in window)) { showStatus('Laitteessa ei ole liiketunnistinta', 3000); return; }
+  if (!window.isSecureContext) { showStatus('Liiketunnistin vaatii HTTPS-yhteyden', 4000); return; }
+  try {
+    if (typeof DeviceMotionEvent.requestPermission === 'function') {
+      const r = await DeviceMotionEvent.requestPermission();
+      if (r !== 'granted') { showStatus('Liiketunnistimen lupa evättiin', 3000); return; }
+    }
+  } catch (e) { showStatus('Lupaa ei saatu: ' + e.message, 3000); return; }
+  window.addEventListener('devicemotion', onMotion);
+  state.motion.enabled = true;
+  setLiveActivity(null);
+  btn.classList.add('active'); btn.textContent = 'Ravistus päällä: lopeta';
+  setTimeout(() => {
+    if (state.motion.enabled && !state.motion.lastT) showStatus('Liikedataa ei tule. Laitteessa ei ehkä ole kiihtyvyysanturia.', 4000);
+  }, 1500);
+});
+
+// ---------- Simuloitu aktiviteetti ----------
+function setLiveActivity(act) {
+  state.liveActivity = act; state.actT = 0;
+  document.querySelectorAll('#liveActivity button').forEach((b) => b.classList.toggle('on', (b.dataset.act || null) === act));
+}
+$('liveActivity').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  setLiveActivity(b.dataset.act || null);
+});
+
+function resetPhys() {
+  state.phys = [P.createState(), P.createState()];
+  state.history = [];
+  Object.assign(state.body, { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 });
+}
+
+// ---------- Pääsilmukka ----------
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const ppc = pxPerCm();
+  const m2px = ppc * 100;
+  const p = state.params;
+  const sub = 1 / 1000;
+  const n = Math.max(1, Math.round(dt / sub));
+  const h = dt / n;
+  const body = state.body;
+  let offX = 0, offY = 0;
+
+  for (let k = 0; k < n; k++) {
+    let ax = 0, ay = 0; // fysiikan koordinaatit: x oikealle, y ylös (m/s²)
+    if (state.liveActivity) {
+      state.actT += h;
+      const a = P.activityAccel(P.ACTIVITIES[state.liveActivity], state.actT);
+      ax = a.ax; ay = a.ay;
+    } else if (state.motion.enabled) {
+      ax = state.motion.ax * state.sens; ay = state.motion.ay * state.sens;
+    }
+    // Raahaus: kriittisesti vaimennettu jousi seuraa osoitinta
+    const w = 22;
+    const bax = w * w * (body.tx - body.x) - 2 * w * body.vx;
+    const bay = w * w * (body.ty - body.y) - 2 * w * body.vy;
+    body.vx += bax * h; body.vy += bay * h;
+    body.x += body.vx * h; body.y += body.vy * h;
+    ax += (bax / m2px) * state.sens;
+    ay += (-bay / m2px) * state.sens;
+    if (!state.edit) for (const s of state.phys) P.step(s, p, ax, ay, h);
+  }
+  if (state.liveActivity) {
+    const o = P.activityOffset(P.ACTIVITIES[state.liveActivity], state.actT);
+    offX = o.ox * m2px; offY = -o.oy * m2px;
+  }
+  offX += body.x; offY += body.y;
+
+  const disp = state.phys.map((s) => ({ x: s.x * m2px, y: -s.y * m2px }));
+  renderer.draw(state.breasts, disp, { x: offX, y: offY });
+  drawOverlay(disp);
+  updateLive(now);
+  requestAnimationFrame(frame);
+}
+
+let lastUi = 0;
+function updateLive(now) {
+  const yCm = state.phys[0].y * 100;
+  state.history.push([now, yCm]);
+  while (state.history.length && now - state.history[0][0] > 3000) state.history.shift();
+  if (now - lastUi < 100) return;
+  lastUi = now;
+  let mn = Infinity, mx = -Infinity;
+  for (const [, y] of state.history) { mn = Math.min(mn, y); mx = Math.max(mx, y); }
+  const pp = isFinite(mx) ? mx - mn : 0;
+  $('liveCm').textContent = Math.abs(yCm).toFixed(1) + ' cm';
+  const el = $('peakCm');
+  const r = P.rateDisplacement(pp);
+  el.textContent = pp.toFixed(1) + ' cm';
+  el.style.color = pp < 0.3 ? '' : `var(--${r.level})`;
+}
+
+// ---------- Analyysi ----------
+let anaTimer = 0;
+function scheduleAnalysis() { clearTimeout(anaTimer); anaTimer = setTimeout(runAnalysis, 120); }
+
+const pill = (cm) => { const r = P.rateDisplacement(cm); return `<span class="pill ${r.level}">${r.text}</span>`; };
+
+function runAnalysis() {
+  const act = P.ACTIVITIES[state.anaActivity];
+  // Liivien tuki
+  const rows = [];
+  let rec = null;
+  for (const [key, sup] of Object.entries(P.SUPPORTS)) {
+    const res = P.simulateActivity(P.makeParams({ ...state, support: key }), act);
+    rows.push(`<tr class="${key === state.support ? 'current' : ''}"><td>${sup.label}</td><td>${res.vertCm.toFixed(1)} cm</td><td>${res.horCm.toFixed(1)} cm</td><td>${pill(res.vertCm)}</td></tr>`);
+    if (!rec && key !== 'none' && res.vertCm < 2) rec = sup.label;
+  }
+  $('supportTable').querySelector('tbody').innerHTML = rows.join('');
+  $('supportRec').textContent = rec
+    ? `Suositus lajiin ${act.label.toLowerCase()}: ${rec.toLowerCase()} riittää pitämään pystyliikkeen alle 2 cm:n.`
+    : `Lajissa ${act.label.toLowerCase()} liike jää yli 2 cm:n kaikilla tuilla. Valitse korkean tuen urheiluliivit, mieluiten kapselimalli, jossa jokaiselle rinnalle on oma kuppi.`;
+
+  // Implantit
+  const supLabel = P.SUPPORTS[state.support].label.toLowerCase();
+  const sizes = [0, 100, 200, 300, 400, 500, 600];
+  if (!sizes.includes(state.implantCc)) sizes.push(state.implantCc);
+  sizes.sort((a, b) => a - b);
+  const base = P.simulateActivity(P.makeParams({ ...state, implantCc: 0 }), act).vertCm;
+  let limit = null;
+  const irows = sizes.map((cc) => {
+    const pr = P.makeParams({ ...state, implantCc: cc });
+    const withSup = P.simulateActivity(pr, act).vertCm;
+    const none = P.simulateActivity(P.makeParams({ ...state, implantCc: cc, support: 'none' }), act).vertCm;
+    if (limit === null && cc > 0 && withSup > base * 1.5) limit = cc;
+    return `<tr class="${cc === state.implantCc ? 'current' : ''}"><td>+${cc} ml</td><td>${Math.round(pr.volumeMl)} ml</td><td>${withSup.toFixed(1)} cm ${pill(withSup)}</td><td>${none.toFixed(1)} cm</td></tr>`;
+  });
+  $('implantTable').querySelector('tbody').innerHTML = irows.join('');
+  $('implantRec').textContent = limit
+    ? `Tuella "${supLabel}" liike kasvaa yli 50 % nykyisestä noin ${limit} ml:n implantista alkaen. Suuri massa kuormittaa myös tukikudoksia ja voi lisätä roikkumista ajan myötä.`
+    : `Tuella "${supLabel}" mikään vertailluista implanttikoista ei kasvata liikettä yli 50 % nykyisestä.`;
+}
+$('anaActivity').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  state.anaActivity = b.dataset.act;
+  document.querySelectorAll('#anaActivity button').forEach((x) => x.classList.toggle('on', x === b));
+  runAnalysis();
+});
+
+// ---------- Lomake ----------
+function initForm() {
+  const band = $('band');
+  for (let b = 60; b <= 110; b += 5) band.add(new Option(String(b), b));
+  band.value = state.bandCm;
+  const cup = $('cup');
+  P.CUPS.forEach((c, i) => cup.add(new Option(c, i)));
+  cup.value = state.cupIndex;
+  const sup = $('support');
+  for (const [k, v] of Object.entries(P.SUPPORTS)) sup.add(new Option(v.label, k));
+  sup.value = state.support;
+
+  const firmText = (v) => (v < 0.3 ? 'pehmeä' : v > 0.7 ? 'kiinteä' : 'keskitaso');
+  band.onchange = () => { state.bandCm = +band.value; recomputeParams(); };
+  cup.onchange = () => { state.cupIndex = +cup.value; recomputeParams(); };
+  sup.onchange = () => { state.support = sup.value; recomputeParams(); };
+  $('implant').oninput = (e) => { state.implantCc = +e.target.value; $('implantVal').textContent = state.implantCc + ' ml'; recomputeParams(); };
+  $('firm').oninput = (e) => { state.firmness = +e.target.value; $('firmVal').textContent = firmText(state.firmness); recomputeParams(); };
+  $('sens').oninput = (e) => { state.sens = +e.target.value; $('sensVal').textContent = state.sens.toFixed(1) + '×'; };
+  $('spacing').onchange = (e) => { state.spacingCm = Math.min(35, Math.max(10, +e.target.value || 19)); };
+
+  if (!('DeviceMotionEvent' in window) || !/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)) {
+    $('hint').textContent = 'Tietokoneella: raahaa kuvaa hiirellä ja päästä irti, tai valitse simuloitu liike. Ravistusta varten avaa sivu puhelimella.';
+  } else {
+    $('hint').textContent = 'Paina "Heiluta puhelinta", pidä puhelinta pystyssä ja ravista ylös ja alas. Voit myös raahata kuvaa sormella.';
+  }
+}
+
+initForm();
+loadDemo();
+recomputeParams();
+requestAnimationFrame(frame);
+
+// testausta varten
+window.__app = { state, P };
