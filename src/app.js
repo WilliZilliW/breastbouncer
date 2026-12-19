@@ -324,7 +324,6 @@ function frame(now) {
   const n = Math.max(1, Math.round(dt / sub));
   const h = dt / n;
   const body = state.body;
-  let offX = 0, offY = 0;
 
   for (let k = 0; k < n; k++) {
     // fysiikan koordinaatit: [sivu (oikealle +), pysty (ylös +), eteen-taakse (eteen +)], m/s²
@@ -346,18 +345,14 @@ function frame(now) {
     acc[1] += (-bay / m2px) * state.sens;
     if (!state.edit) for (const s of state.phys) P.step(s, p, acc, h);
   }
-  if (state.liveActivity) {
-    const o = P.activityOffset(P.ACTIVITIES[state.liveActivity], state.actT);
-    offX = o[0] * m2px; offY = -o[1] * m2px;
-  }
-  offX += body.x; offY += body.y;
 
   // Eteen-taakse näkyy perspektiivinä: kameran etäisyys ~40 cm (puhelin kädessä)
   const disp = state.phys.map((s) => ({
     x: s.p[0] * m2px, y: -s.p[1] * m2px, z: s.p[2] / 0.4,
     q: [s.q[0] * m2px, -s.q[1] * m2px, s.q[2] / 0.4],
   }));
-  renderer.draw(state.breasts, disp, { x: offX, y: offY });
+  // Kuva pysyy paikallaan: vain rinnat liikkuvat vartaloon nähden.
+  renderer.draw(state.breasts, disp, { x: 0, y: 0 });
   drawOverlay(disp);
   updateLive(now);
   requestAnimationFrame(frame);

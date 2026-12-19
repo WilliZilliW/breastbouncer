@@ -15,7 +15,7 @@ kotinäytölle (PWA). Asennettuna se toimii myös ilman verkkoyhteyttä, kun tun
   Lisäksi voi säätää alanauhan, kuppikoon, implantin tilavuuden, kudoksen kiinteyden ja liivien tuen.
 - **Heiluttaminen:**
   - puhelimella ravistamalla (DeviceMotion; iOS kysyy luvan, ja ominaisuus vaatii HTTPS:n)
-  - raahaamalla kuvaa hiirellä tai sormella ja päästämällä irti
+  - vetämällä hiirellä tai sormella kuvan poikki ja päästämällä irti (kuva pysyy paikallaan, vain rinnat liikkuvat)
   - simuloidulla kävelyllä, juoksulla tai hyppelyllä.
 - **Analyysi:** pysty- ja sivuliike (huipusta huippuun) jokaisella tukitasolla, suositus tuesta sekä taulukko siitä, miten implantin koko vaikuttaa liikkeeseen.
 
