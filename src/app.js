@@ -77,28 +77,88 @@ function scheduleSoft() {
   }, 60);
 }
 
-// Muuntaa verkon kuvan kolmioiksi: tekstuurikoordinaatit tasapainoasemasta,
-// paikat nykyisestä muodosta. Pohjan reuna osuu kuvan ellipsin reunaan.
+// Kuvan vääristys pehmeäkappalemallista.
+// Verkon ihosolmujen siirtymistä lasketaan sileä siirtymäkenttä (Gaussin
+// painotettu keskiarvo), joka piirretään tiheällä ruudukolla. Näin kuvaan ei
+// tule verkon kolmioiden taitteita, ja liike hiipuu pehmeästi reunan yli.
+const GRID_RMAX = 1.35, GRID_SIGMA = 0.28;
+let gridCache = null;
+
+// Yksi yhteinen ruudukko molempien rintojen alueelle: siirtymäkentät summataan,
+// joten rintojen reuna-alueet eivät mene päällekkäin.
+function buildSoftGrid() {
+  const W0 = state.source.width, H0 = state.source.height;
+  const ells = state.breasts;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const e of ells) {
+    x0 = Math.min(x0, e.cx - e.rx * GRID_RMAX); x1 = Math.max(x1, e.cx + e.rx * GRID_RMAX);
+    y0 = Math.min(y0, e.cy - e.ry * GRID_RMAX); y1 = Math.max(y1, e.cy + e.ry * GRID_RMAX);
+  }
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(W0, x1); y1 = Math.min(H0, y1);
+  const step = Math.max(3, Math.min(...ells.map((e) => Math.min(e.rx, e.ry))) / 11);
+  const nx = Math.max(2, Math.ceil((x1 - x0) / step)), ny = Math.max(2, Math.ceil((y1 - y0) / step));
+  const verts = [];
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) verts.push([x0 + (x1 - x0) * i / nx, y0 + (y1 - y0) * j / ny]);
+  const per = state.soft.map((sb, bi) => {
+    const e = ells[bi], m = sb.mesh, E = sb.eq, [a, b] = m.axes;
+    const nodes = [];
+    for (let i = 0; i < sb.n; i++) if (m.onSkin[i]) nodes.push(i); // myös kiinnitetty reuna (siirtymä 0)
+    const N = nodes.length;
+    const active = [], weights = [];
+    verts.forEach(([u, w], v) => {
+      const gx = (u - e.cx) / e.rx, gy = -(w - e.cy) / e.ry;
+      const r = Math.hypot(gx, gy);
+      if (r >= GRID_RMAX) return;
+      const t = Math.max(0, (r - 1) / (GRID_RMAX - 1));
+      const fade = 1 - t * t * (3 - 2 * t);
+      const ws = new Float32Array(N); let sum = 0;
+      for (let q = 0; q < N; q++) {
+        const k = nodes[q] * 3;
+        const dx = gx - E[k] / a, dy = gy - E[k + 1] / b;
+        ws[q] = Math.exp(-(dx * dx + dy * dy) / (2 * GRID_SIGMA * GRID_SIGMA)); sum += ws[q];
+      }
+      for (let q = 0; q < N; q++) ws[q] *= fade / sum;
+      active.push(v); weights.push(ws);
+    });
+    return { nodes, active, weights, cx: e.cx, cy: e.cy };
+  });
+  const idx = [];
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const p = j * (nx + 1) + i;
+    idx.push(p, p + 1, p + nx + 2, p, p + nx + 2, p + nx + 1);
+  }
+  const key = JSON.stringify(ells) + state.source.width + state.soft[0].mesh.pos.length;
+  return { verts, per, idx, key, mesh: state.soft[0].mesh };
+}
+
 function softVerts(m2px) {
-  const out = [];
+  const key = JSON.stringify(state.breasts) + state.source.width + state.soft[0].mesh.pos.length;
+  if (!gridCache || gridCache.mesh !== state.soft[0].mesh || gridCache.key !== key) gridCache = buildSoftGrid();
+  const { verts, per, idx } = gridCache;
+  const nV = verts.length;
+  const px = new Float32Array(nV * 2);
+  for (let v = 0; v < nV; v++) { px[v * 2] = verts[v][0]; px[v * 2 + 1] = verts[v][1]; }
   state.soft.forEach((sb, bi) => {
-    const ell = state.breasts[bi];
-    const sx = ell.rx / sb.mesh.axes[0], sy = ell.ry / sb.mesh.axes[1];
-    const E = sb.eq, X = sb.x;
-    const tri = sb.mesh.tris.map((t) => ({ t, z: (X[t[0] * 3 + 2] + X[t[1] * 3 + 2] + X[t[2] * 3 + 2]) / 3 }));
-    tri.sort((a, b) => a.z - b.z);
-    for (const { t } of tri) for (const i of t) {
-      const k = i * 3;
-      const u = ell.cx + E[k] * sx, v = ell.cy - E[k + 1] * sy;
-      const persp = (X[k + 2] - E[k + 2]) / 0.4; // kameran etäisyys ~40 cm
-      out.push(
-        u + (X[k] - E[k]) * m2px + (u - ell.cx) * persp,
-        v - (X[k + 1] - E[k + 1]) * m2px + (v - ell.cy) * persp,
-        u, v,
-      );
+    const { nodes, active, weights, cx, cy } = per[bi];
+    const E = sb.eq, X = sb.x, N = nodes.length;
+    const nd = new Float32Array(N * 3);
+    for (let q = 0; q < N; q++) {
+      const k = nodes[q] * 3;
+      nd[q * 3] = X[k] - E[k]; nd[q * 3 + 1] = X[k + 1] - E[k + 1]; nd[q * 3 + 2] = X[k + 2] - E[k + 2];
+    }
+    for (let a = 0; a < active.length; a++) {
+      const v = active[a], ws = weights[a];
+      let sx = 0, sy = 0, sz = 0;
+      for (let q = 0; q < N; q++) { const w = ws[q]; sx += w * nd[q * 3]; sy += w * nd[q * 3 + 1]; sz += w * nd[q * 3 + 2]; }
+      const persp = sz / 0.4; // kameran etäisyys ~40 cm
+      px[v * 2] += sx * m2px + (verts[v][0] - cx) * persp;
+      px[v * 2 + 1] += -sy * m2px + (verts[v][1] - cy) * persp;
     }
   });
-  return new Float32Array(out);
+  const out = new Float32Array(idx.length * 4);
+  let o = 0;
+  for (const v of idx) { out[o++] = px[v * 2]; out[o++] = px[v * 2 + 1]; out[o++] = verts[v][0]; out[o++] = verts[v][1]; }
+  return out;
 }
 
 // ---------- Kuvan lataus ----------
