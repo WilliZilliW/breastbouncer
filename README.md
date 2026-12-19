@@ -79,5 +79,6 @@ Asennus: iPhonessa Safari → Jaa → *Lisää Koti-valikkoon*. Androidissa Chro
 | `src/detect.js` | Automaattinen tunnistus |
 | `src/render.js` | WebGL-vääristys |
 | `src/demo.js` | Esimerkkikuva |
+| `lab.html`, `src/lab.js`, `src/softbody.js` | Kokeellinen pehmeäkappalemalli (XPBD-tetraedriverkko) ja sen testisivu |
 | `tools/calibrate.mjs` | Mallin parametrien sovitus tutkimustuloksiin |
 | `manifest.webmanifest`, `sw.js`, `icons/` | Asennettavuus ja offline-käyttö |

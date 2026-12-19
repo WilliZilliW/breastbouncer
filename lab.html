@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#15141a">
+  <title>Fysiikkalaboratorio – Heiluntasimulaattori</title>
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    #app { overflow: hidden; }
+    .labbar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: #1a1922; border-bottom: 1px solid var(--line); font-size: .9rem; }
+    .labbar b { flex: 1; }
+    .labbar a { color: var(--accent2); text-decoration: none; }
+    .stage { touch-action: none; }
+    #view { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .busy[hidden] { display: none; }
+    .busy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(13,12,17,.55); font-weight: 700; z-index: 4; }
+    .hud.bottom .row2 { display: flex; gap: 8px; }
+    .smallbtn { appearance: none; border: 1px solid var(--line); background: rgba(21,20,26,.78); color: var(--text); border-radius: 999px; padding: 10px 16px; font: 600 .95rem system-ui, sans-serif; }
+    .sheet.lab { max-height: 42dvh; margin-top: 0; border-radius: 0; }
+    .sheet.lab::before { display: none; }
+    .cmp { width: 100%; margin-bottom: 8px; }
+    .cmp td, .cmp th { padding: 5px 4px; }
+    .grid label .val { color: var(--text); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div class="labbar"><b>🧪 Fysiikkalaboratorio (kokeellinen)</b><a href="./">← Sovellukseen</a></div>
+    <div id="stage" class="stage">
+      <canvas id="view"></canvas>
+      <div class="hud top">
+        <div class="chip"><span class="k">Pysty</span><span id="vCm" class="v">0.0 cm</span></div>
+        <div class="chip"><span class="k">Sivu</span><span id="mlCm" class="v">0.0 cm</span></div>
+        <div class="chip"><span class="k">Eteen-taakse</span><span id="apCm" class="v">0.0 cm</span></div>
+      </div>
+      <div id="status" class="status" hidden></div>
+      <div id="busy" class="busy" hidden>Lasketaan lepomuotoa…</div>
+      <div class="hud bottom">
+        <div class="seg" id="liveActivity">
+          <button data-act="" class="on">Paikallaan</button>
+          <button data-act="walk">Kävely</button>
+          <button data-act="run">Juoksu</button>
+          <button data-act="jump">Hyppely</button>
+        </div>
+        <div class="row2">
+          <button id="kickBtn" class="smallbtn">⬆️ Isku</button>
+          <button id="motionBtn" class="fab"><span class="fab-ico">📳</span><span id="motionLabel">Ravista</span></button>
+          <button id="resetBtn" class="smallbtn">↺</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="sheet lab">
+      <table class="cmp">
+        <thead><tr><th>Huipusta huippuun (cm)</th><th>Pysty</th><th>Sivu</th><th>E–T</th></tr></thead>
+        <tbody>
+          <tr><td>Uusi malli (laskettu)</td><td id="sbV">–</td><td id="sbML">–</td><td id="sbAP">–</td></tr>
+          <tr><td>Nykyinen malli</td><td id="oldV">–</td><td id="oldML">–</td><td id="oldAP">–</td></tr>
+        </tbody>
+      </table>
+      <p class="small" id="cmpNote">Valittu liike ajetaan molemmilla malleilla samalla koolla ja tuella.</p>
+      <div class="grid">
+        <label>Alanauha (cm) <select id="band"></select></label>
+        <label>Kuppikoko <select id="cup"></select></label>
+        <label class="wide">Liivit <select id="bra"></select></label>
+        <label class="wide">Ulkonema <span class="val" id="projVal"></span><input id="projection" type="range" min="0.5" max="1.1" step="0.05"></label>
+        <label class="wide">Laskeutuminen <span class="val" id="sagVal"></span><input id="sag" type="range" min="0" max="0.8" step="0.05"></label>
+        <label class="wide">Kudoksen jäykkyys <span class="val" id="tissueVal"></span><input id="tissueKPa" type="range" min="0.1" max="2" step="0.05"></label>
+        <label class="wide">Ihon jäykkyys <span class="val" id="skinVal"></span><input id="skinNpm" type="range" min="2" max="120" step="1"></label>
+        <label class="wide">Tukisiteet <span class="val" id="ligVal"></span><input id="ligament" type="range" min="0" max="1" step="0.05"></label>
+        <label class="wide">Vaimennus <span class="val" id="dampVal"></span><input id="damping" type="range" min="0.5" max="10" step="0.25"></label>
+        <label class="wide">Ravistuksen herkkyys <span class="val" id="sensVal"></span><input id="sens" type="range" min="0.2" max="3" step="0.1" value="1"></label>
+      </div>
+      <p class="small">Malli: rinta on noin 280 solmun tetraedriverkko, joka ratkaistaan XPBD-menetelmällä 600 kertaa sekunnissa. Tilavuus säilyy, iho on jäykempi kalvo, tukisiteet vastustavat vain venytystä ja liivit ovat joustava kuori. Lepomuoto korjataan niin, että painovoiman alaisena muoto vastaa tavoitetta. Oletusarvot on sovitettu karkeasti D-kupin juoksu- ja kävelymittauksiin. Kuva pysyy paikallaan, ja vain rinnat liikkuvat.</p>
+    </div>
+  </div>
+  <script type="module" src="src/lab.js"></script>
+</body>
+</html>
