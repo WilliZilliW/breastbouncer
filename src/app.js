@@ -105,7 +105,7 @@ async function runDetection() {
   resetPhys();
 }
 
-$('file').addEventListener('change', async (ev) => {
+function onPickImage(ev) {
   const f = ev.target.files && ev.target.files[0];
   if (!f) return;
   const url = URL.createObjectURL(f);
@@ -119,18 +119,32 @@ $('file').addEventListener('change', async (ev) => {
   img.onerror = () => showStatus('Kuvaa ei voitu avata', 3000);
   img.src = url;
   ev.target.value = '';
-});
+  openTab(null); // näytä kuva koko ruudulla
+}
+$('file').addEventListener('change', onPickImage);
+$('camera').addEventListener('change', onPickImage);
 $('detectBtn').addEventListener('click', runDetection);
 $('demoBtn').addEventListener('click', loadDemo);
 
 // ---------- Overlay ja käsisäätö ----------
+// Sovittaa kuvan kuva-alueeseen (contain) ja asettaa overlayn samaan kohtaan.
 function resizeOverlay() {
+  if (!state.source) return;
   const r = stage.getBoundingClientRect();
+  if (!r.width || !r.height) return;
   const dpr = window.devicePixelRatio || 1;
-  overlay.width = Math.round(r.width * dpr);
-  overlay.height = Math.round(r.width * (state.source.height / state.source.width) * dpr);
+  const s = Math.min(r.width / state.source.width, r.height / state.source.height);
+  const w = state.source.width * s, h = state.source.height * s;
+  for (const c of [glCanvas, overlay]) {
+    Object.assign(c.style, {
+      width: w + 'px', height: h + 'px',
+      left: (r.width - w) / 2 + 'px', top: (r.height - h) / 2 + 'px',
+    });
+  }
+  overlay.width = Math.round(w * dpr);
+  overlay.height = Math.round(h * dpr);
 }
-window.addEventListener('resize', () => state.source && resizeOverlay());
+new ResizeObserver(() => resizeOverlay()).observe(stage);
 
 const imgScale = () => overlay.width / state.source.width; // kuva-px → overlay-px
 
@@ -148,7 +162,7 @@ function drawOverlay(disp) {
     g.setLineDash([]);
     for (const h of handles(b)) {
       g.fillStyle = h.kind === 'move' ? 'rgba(177,140,255,0.95)' : 'rgba(111,211,196,0.95)';
-      g.beginPath(); g.arc(h.x, h.y, 7 * dpr / s, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(h.x, h.y, 11 * dpr / s, 0, Math.PI * 2); g.fill();
     }
   });
   g.restore();
@@ -172,18 +186,21 @@ function eventToImg(ev) {
 
 function setEdit(on) {
   state.edit = on;
-  $('editBtn').setAttribute('aria-pressed', on ? 'true' : 'false');
-  $('editBtn').textContent = on ? 'Valmis' : 'Muokkaa rintojen paikkaa';
   stage.classList.toggle('edit', on);
-  if (on) resetPhys();
+  $('editDone').hidden = !on;
+  if (on) {
+    resetPhys(); setLiveActivity(null); openTab(null);
+    showStatus('Vedä ellipsiä siirtääksesi ja reunapisteistä muuttaaksesi kokoa', 3500);
+  }
 }
-$('editBtn').addEventListener('click', () => setEdit(!state.edit));
+$('editBtn').addEventListener('click', () => setEdit(true));
+$('editDone').addEventListener('click', () => setEdit(false));
 
 overlay.addEventListener('pointerdown', (ev) => {
   overlay.setPointerCapture(ev.pointerId);
   const p = eventToImg(ev);
   if (state.edit) {
-    const tol = 22 / (overlay.getBoundingClientRect().width / state.source.width);
+    const tol = 30 / (overlay.getBoundingClientRect().width / state.source.width);
     let best = null, bd = tol;
     state.breasts.forEach((b, i) => handles(b).forEach((h) => {
       const d = Math.hypot(h.x - p.x, h.y - p.y);
@@ -256,7 +273,8 @@ $('motionBtn').addEventListener('click', async () => {
   if (state.motion.enabled) {
     window.removeEventListener('devicemotion', onMotion);
     state.motion.enabled = false; state.motion.ax = state.motion.ay = 0;
-    btn.classList.remove('active'); btn.textContent = 'Heiluta puhelinta ravistamalla';
+    btn.classList.remove('active'); $('motionLabel').textContent = 'Ravista puhelinta';
+    releaseWakeLock();
     return;
   }
   if (!('DeviceMotionEvent' in window)) { showStatus('Laitteessa ei ole liiketunnistinta', 3000); return; }
@@ -264,13 +282,16 @@ $('motionBtn').addEventListener('click', async () => {
   try {
     if (typeof DeviceMotionEvent.requestPermission === 'function') {
       const r = await DeviceMotionEvent.requestPermission();
-      if (r !== 'granted') { showStatus('Liiketunnistimen lupa evättiin', 3000); return; }
+      if (r !== 'granted') { showStatus('Lupa evättiin. iPhonessa salli liike- ja suuntatiedot sivuston asetuksista (aA-valikko) ja lataa sivu uudelleen.', 6000); return; }
     }
   } catch (e) { showStatus('Lupaa ei saatu: ' + e.message, 3000); return; }
   window.addEventListener('devicemotion', onMotion);
   state.motion.enabled = true;
   setLiveActivity(null);
-  btn.classList.add('active'); btn.textContent = 'Ravistus päällä: lopeta';
+  btn.classList.add('active'); $('motionLabel').textContent = 'Ravistus päällä: lopeta';
+  openTab(null);
+  requestWakeLock();
+  showStatus('Pidä puhelinta pystyssä ja ravista ylös ja alas', 2500);
   setTimeout(() => {
     if (state.motion.enabled && !state.motion.lastT) showStatus('Liikedataa ei tule. Laitteessa ei ehkä ole kiihtyvyysanturia.', 4000);
   }, 1500);
@@ -422,15 +443,46 @@ function initForm() {
   $('sens').oninput = (e) => { state.sens = +e.target.value; $('sensVal').textContent = state.sens.toFixed(1) + '×'; };
   $('spacing').onchange = (e) => { state.spacingCm = Math.min(35, Math.max(10, +e.target.value || 19)); };
 
-  if (!('DeviceMotionEvent' in window) || !/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)) {
-    $('hint').textContent = 'Tietokoneella: raahaa kuvaa hiirellä ja päästä irti, tai valitse simuloitu liike. Ravistusta varten avaa sivu puhelimella.';
-  } else {
-    $('hint').textContent = 'Paina "Heiluta puhelinta", pidä puhelinta pystyssä ja ravista ylös ja alas. Voit myös raahata kuvaa sormella.';
-  }
+}
+
+// ---------- Välilehdet (alapaneeli) ----------
+let currentTab = null;
+function openTab(name) {
+  if (name === currentTab) name = null; // toinen napautus sulkee
+  currentTab = name;
+  $('sheet').hidden = !name;
+  stage.classList.toggle('sheet-open', !!name);
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+  document.querySelectorAll('#sheet [data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== name; });
+  if (name) $('sheet').scrollTop = 0;
+  if (name === 'analysis') runAnalysis();
+}
+$('tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  openTab(b.dataset.tab);
+});
+
+// ---------- Näytön pito päällä ravistettaessa ----------
+let wakeLock = null;
+async function requestWakeLock() {
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* ei tuettu */ }
+}
+function releaseWakeLock() { wakeLock?.release?.(); wakeLock = null; }
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && state.motion.enabled) requestWakeLock();
+});
+
+// ---------- Asennettava sovellus (PWA) ----------
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
+}
+if (window.matchMedia('(display-mode: standalone)').matches || navigator.standalone) {
+  $('installTip').hidden = true;
 }
 
 initForm();
 loadDemo();
+if (!localStorage.getItem('bb-seen')) { openTab('image'); localStorage.setItem('bb-seen', '1'); }
 recomputeParams();
 requestAnimationFrame(frame);
 

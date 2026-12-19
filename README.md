@@ -2,7 +2,8 @@
 
 Selainsovellus, jolla voi arvioida, kuinka paljon rinnat liikkuvat eri liikuntamuodoissa ja eri tukitasoilla.
 Käyttökohteita ovat sopivan liivituen valinta ja implanttikoon vaikutuksen arviointi ennen leikkausta.
-Tämä on konseptin todistus (proof of concept).
+Tämä on konseptin todistus (proof of concept). Sovellus on tehty puhelimelle, ja sen voi asentaa
+kotinäytölle (PWA). Asennettuna se toimii myös ilman verkkoyhteyttä, kun tunnistusmalli on kerran ladattu.
 
 ## Ominaisuudet
 
@@ -37,8 +38,11 @@ python3 -m http.server 8000
 # avaa http://localhost:8000
 ```
 
-Puhelimen liiketunnistin vaatii HTTPS:n. Helpoin tapa on GitHub Pages (Settings → Pages → branch)
-tai esimerkiksi `npx serve` yhdessä HTTPS-tunnelin kanssa.
+Puhelimen liiketunnistin, kamera ja asennus vaativat HTTPS:n. Mikä tahansa staattinen HTTPS-palvelu käy
+(GitHub Pages, Netlify, Cloudflare Pages tai Vercel). Kokeilua varten käy myös HTTPS-tunneli,
+esimerkiksi `cloudflared tunnel --url http://localhost:8000`.
+
+Asennus: iPhonessa Safari → Jaa → *Lisää Koti-valikkoon*. Androidissa Chrome → ⋮ → *Asenna sovellus*.
 
 ## Tiedostot
 
@@ -50,3 +54,4 @@ tai esimerkiksi `npx serve` yhdessä HTTPS-tunnelin kanssa.
 | `src/detect.js` | Automaattinen tunnistus |
 | `src/render.js` | WebGL-vääristys |
 | `src/demo.js` | Esimerkkikuva |
+| `manifest.webmanifest`, `sw.js`, `icons/` | Asennettavuus ja offline-käyttö |
